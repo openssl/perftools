@@ -215,6 +215,67 @@ certsdir - directory where the test can locate servercert.pem and serverkey.pem.
 threadcount - number of concurrent threads to run in test.
 ```
 
+## dtls_listener
+
+The `dtls_listener` test measures the server side of a DTLS listener, that is
+[SSL_new_listener()](https://docs.openssl.org/master/man3/SSL_new_listener/) on
+a DTLS method, `SSL_accept_connection()` and the connections it hands out. An
+in-memory datagram pair stands in for the network: the listener owns one end,
+the test injects datagrams at the other end under any source address and hands
+the listener's replies to the client they are addressed to. Clients are real
+DTLS clients, but only the server's calls are timed.
+
+A half-open peer is one that has sent a ClientHello and never answers the
+listener's reply. The listener keeps a pending connection for it until that
+times out. The test makes such peers by replaying one ClientHello under many
+source addresses.
+
+It is built only for an OpenSSL that has DTLS listeners (4.2 and later).
+
+```
+dtls_listener [-t] [-V] [-v version] [-m mode] [-c conns] [-p pending]
+              [-n count] [-i] [-a] [-C cpus] <certsdir> [threadcount]
+-t - produce terse output: the bare values, in the order given below.
+-V - print version information and exit.
+-v - DTLS version, 1.2 or 1.3 (default 1.3).
+-m - what to measure: pend, expire, rtx, hs, est (default) or mt.
+-c - connections: in flight at a time (hs), established (est, mt).
+-p - half-open peers pending at the listener.
+-n - handshakes in all (hs), records per connection (est, mt).
+-i - the server runs after every datagram from a client, not after one from
+     each of them (hs, est).
+-a - call SSL_accept_connection() before every read (est).
+-C - main[,probe]: pin the main thread to a CPU, and the probe thread of
+     expire and rtx to another (default: the next one). Linux only.
+certsdir - directory where the test can locate server-ecdsa-cert.pem and
+           server-ecdsa-key.pem (test/certs of OpenSSL).
+threadcount - number of server threads, for mode mt only (default 1).
+```
+
+A mode takes only the options listed for it here, with these defaults:
+
+| Mode | Options | What is measured |
+|------|---------|------------------|
+| `pend` | `-p 256` | A flood of hellos from new peers. `fill_us_per_hello`: a hello while the pending table fills up to `-p` peers. `idle_tick_us_*`: a listener call with nothing to do while they are pending. `rehello_us_*`: a hello from a peer that is already pending. `overcap_us_*`: a hello that is refused because the table is full. |
+| `expire` | `-p 256` | `-p` half-open peers time out together. `tick_us`, `us_per_conn`: the one listener call that frees them all. `probe_*`: what another thread sees that calls `SSL_get_accept_connection_queue_len()` in a loop meanwhile. `next_*`: the listener calls right after. |
+| `rtx` | `-p 256` | `-p` half-open peers whose retransmission timers fall due together, reported like `expire`, with the number of datagrams sent. Only a DTLS 1.3 listener retransmits (its HelloRetryRequest, after 1 s); with DTLS 1.2 nothing is due. |
+| `hs` | `-c 16 -p 0 -n 1024 [-i]` | `-n` full handshakes, `-c` at a time, behind `-p` half-open peers. `server_us_per_hs`, `hs_per_sec`: the time in the server's calls. `free_us`: `SSL_free()` of a server connection. |
+| `est` | `-c 256 -p 0 -n 200 [-i] [-a]` | `-n` records of 64 bytes to each of `-c` established connections, behind `-p` half-open peers. `server_us_per_record`: the server's calls to read one record. `miss`: records it did not get in four reads. |
+| `mt` | `-c 1024 -p 0 -n 200` | As `est` on `threadcount` threads, each of which owns an equal share of the connections. The records are made in advance, so the threads only hand them to the network and read them. `krecords_per_sec`: thousands of records read per second by all threads. |
+
+The output is one line: what was run, then `name=value` fields, for example
+
+```
+$ ./dtls_listener -m hs -c 256 -p 1024 -n 2048 /path/to/openssl/test/certs
+hs 1.3 burst C=256 P=1024 handshakes=2048 server_us_per_hs=109.3 hs_per_sec=9148 free_us=4.75
+$ ./dtls_listener -v 1.2 -m mt -c 1024 /path/to/openssl/test/certs 4
+mt 1.2 E=1024 P=0 T=4 records=204800 krecords_per_sec=1174
+```
+
+The modes `expire` and `rtx` time a single listener call, so their figures
+vary from run to run more than the others; repeat them and pin the threads
+with `-C` where that is possible.
+
 ## ssl_poll_perf
 
 Tool to evaluate performance of QUIC client and server which both use
