@@ -209,6 +209,11 @@ else()
 endif()
 
 check_symbol_exists(SSL_set1_dnsname "openssl/ssl.h" HAVE_SSL_SET1_DNSNAME)
+# The DTLS listener, SSL_new_listener() on a DTLS method, came with OpenSSL 4.2.
+if( NOT WITH_OPENSSL_FORK )
+    check_symbol_exists(SSL_VALUE_DTLS_LISTENER_MAX_PENDING_CONNS
+                        "openssl/ssl.h" HAVE_DTLS_LISTENER)
+endif()
 
 set(run_tests CACHE STRING "List of tests to run")
 set(run_opts CACHE STRING "List of per-text options")
@@ -284,6 +289,17 @@ if( OPENSSL_VERSION VERSION_GREATER_EQUAL 3.6 )
     else()
         target_link_libraries(ssl_poll_perf PRIVATE perf)
     endif()
+endif()
+
+# Its run targets are generated on their own below: it takes a thread count
+# in one of its modes only.
+if( HAVE_DTLS_LISTENER )
+    add_executable(dtls_listener dtls_listener.c)
+    target_link_libraries(dtls_listener PRIVATE perf)
+    set(run_dtls_listener_modes pend expire rtx hs est
+        CACHE STRING "Single-threaded modes for dtls_listener")
+    set(run_dtls_listener_versions 1.2 1.3
+        CACHE STRING "DTLS versions for dtls_listener")
 endif()
 
 add_executable(randbytes randbytes.c)
@@ -601,3 +617,28 @@ foreach(test IN LISTS run_tests)
     gen_run_taget("${test} -V" "${test}" NAME "run-version-${test}")
     add_dependencies(run-version "run-version-${test}")
 endforeach()
+
+# dtls_listener: every mode on one thread, mode mt also on the thread counts
+if(TARGET dtls_listener)
+    set(cmds)
+    foreach(ver IN LISTS run_dtls_listener_versions)
+        foreach(terse IN LISTS run_terse)
+            set(cmd "dtls_listener -v ${ver} ${terse}")
+            foreach(mode IN LISTS run_dtls_listener_modes)
+                list(APPEND cmds "${cmd} -m ${mode} ${run_certdir}")
+            endforeach()
+            foreach(val IN LISTS run_threads)
+                list(APPEND cmds "${cmd} -m mt ${run_certdir} ${val}")
+            endforeach()
+        endforeach()
+    endforeach()
+
+    foreach(cmd IN LISTS cmds)
+        gen_run_taget("${cmd}" dtls_listener VAR run_target_name)
+        add_dependencies(run "${run_target_name}")
+    endforeach()
+
+    gen_run_taget("dtls_listener -V" dtls_listener
+                  NAME "run-version-dtls_listener")
+    add_dependencies(run-version "run-version-dtls_listener")
+endif()
