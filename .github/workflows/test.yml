@@ -197,7 +197,7 @@ jobs:
       run: |
          cmake --build build --config Release --target run -j 4
 
-  freebsd-13:
+  freebsd-14:
     strategy:
       fail-fast: false
       matrix:
@@ -237,10 +237,10 @@ jobs:
     runs-on: "ubuntu-latest"
     steps:
     - name: "Install prerequisites"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           sudo pkg install -y cmake gcc perl5
@@ -252,28 +252,28 @@ jobs:
         fetch-depth: 1
         path: "openssl"
     - name: "Config openssl build"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd openssl
           ./config ${{ matrix.release.configopts }} --prefix="$PWD/dist"
     - name: "Build openssl"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd openssl
           make -j 4
     - name: "Install openssl"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd openssl
@@ -284,56 +284,56 @@ jobs:
         path: "perftools"
     - name: "Config perftools build with -DDEBUG"
       if: ${{ matrix.release.has-ssl_poll_perf }}
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
           cmake -S . -B build_debug -DOPENSSL_ROOT_DIR="$GITHUB_WORKSPACE/openssl" -DCMAKE_C_FLAGS="-DDEBUG -Werror" -Drun_add_version_dep:BOOL=OFF ${{ matrix.release.cmakeopts }}
     - name: "Build ssl_poll_perf with -DDEBUG"
       if: ${{ matrix.release.has-ssl_poll_perf }}
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
           cmake --build build_debug --config Debug --target ssl_poll_perf -j 4 -v
     - name: "Config perftools build"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
           cmake -S . -B build -DOPENSSL_ROOT_DIR="$GITHUB_WORKSPACE/openssl" -Drun_add_version_dep:BOOL=OFF ${{ matrix.release.cmakeopts }}
     - name: "Build perftools"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
           cmake --build build --config Release
     - name: "Print perftools version information"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
           cmake --build build --config Release --target run-version -j 4
     - name: "Run perftools"
-      uses: "cross-platform-actions/action@fe0167d8082ac584754ef3ffb567fded22642c7d" #v0.27.0
+      uses: "cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360" #v1.8.0
       with:
         operating_system: "freebsd"
-        version: "13.4"
+        version: "14.5"
         shutdown_vm: false
         run: |
           cd perftools/source
