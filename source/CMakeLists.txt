@@ -277,6 +277,19 @@ if( OPENSSL_VERSION VERSION_GREATER_EQUAL 3 )
 
 endif()
 
+# quic_server needs the QUIC server, which came with OpenSSL 3.5. Its run
+# targets are generated on their own below: it takes no thread count.
+if( NOT WITH_OPENSSL_FORK )
+    check_symbol_exists(OSSL_QUIC_server_method "openssl/quic.h"
+                        HAVE_QUIC_SERVER)
+endif()
+if( HAVE_QUIC_SERVER )
+    add_executable(quic_server quic_server.c)
+    target_link_libraries(quic_server PRIVATE perf)
+    set(run_quic_server_modes hs est streams send
+        CACHE STRING "Modes for quic_server")
+endif()
+
 if( OPENSSL_VERSION VERSION_GREATER_EQUAL 3.6 )
     add_executable(ssl_poll_perf ssl_poll_perf.c)
     if(WIN32)
@@ -541,6 +554,21 @@ function(gen_run_taget _CMD _TEST)
         set("${GEN_RUN_TARGET_VAR}" "${GEN_RUN_TARGET_NAME}" PARENT_SCOPE)
     endif()
 endfunction()
+
+# quic_server: every mode with its default options
+if(TARGET quic_server)
+    foreach(mode IN LISTS run_quic_server_modes)
+        foreach(terse IN LISTS run_terse)
+            gen_run_taget("quic_server ${terse} -m ${mode} ${run_certdir}"
+                          quic_server VAR run_target_name)
+            add_dependencies(run "${run_target_name}")
+        endforeach()
+    endforeach()
+
+    gen_run_taget("quic_server -V" quic_server
+                  NAME "run-version-quic_server")
+    add_dependencies(run-version "run-version-quic_server")
+endif()
 
 # run targets generation
 foreach(test IN LISTS run_tests)

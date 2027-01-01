@@ -263,6 +263,275 @@ The test program supports options as follows:
 -a - alpn {0|1} (0 = http/0.9, 1 = http/1.0), default is http/1.0
 ```
 
+## quic_server
+
+The `quic_server` test measures what a QUIC server costs:
+[SSL_new_listener()](https://docs.openssl.org/master/man3/SSL_new_listener/)
+on a QUIC method, `SSL_accept_connection()`, the connections it hands out and
+their streams.
+
+### Why the server has a test of its own
+
+A QUIC server has one UDP socket for all its peers, and much of what it does
+for a datagram is not cryptography but bookkeeping:
+
+* It finds the connection that a datagram belongs to by the connection ID in
+  the datagram, and it checks whether the datagram is a stateless reset.
+* In the connection it finds the stream that a frame names. A connection
+  carries many streams, and they come and go all the time: with HTTP/3 every
+  request is a stream.
+* It remembers every packet it has sent until the peer acknowledges it.
+* All of that is entered when a connection or a stream begins, and removed
+  when it ends.
+
+`ssl_poll_perf` above runs a client and a server over sockets and reports how
+long the exchange took, with the client and the kernel in it. This test times
+the server alone, in four situations in each of which one kind of that
+bookkeeping is a large part of the work, so that a change to it shows even
+where it is a few percent of the whole:
+
+* What does a connection cost the server, from its first datagram to
+  `SSL_free()`, and does it cost more when the server has many connections
+  already?
+* What does it cost to receive a datagram for one of many connections?
+* What does a stream cost, from the request that opens it to the response
+  that ends it?
+* What does a datagram of data cost that the server sends, with few and with
+  many packets unacknowledged?
+
+### How it measures
+
+* There is no real network. An in-memory datagram pair stands in for it: the
+  listener owns one end, the test owns the other, where it sends the clients'
+  datagrams from their source addresses and where it hands the server's
+  datagrams to the client they are addressed to. The figures are therefore the
+  cost of the library alone, without the kernel, and they repeat well.
+* The clients are real QUIC clients in the same process, but the clock runs
+  only inside the calls a server makes: to the listener, to the connections it
+  got from it and to their streams. What the clients cost is in no figure.
+* The server handles events in one place, the way a server with many
+  connections has to. Its connections are in the explicit event handling mode
+  (`SSL_set_event_handling_mode()`), and it calls `SSL_handle_events()` on the
+  listener when datagrams have arrived and after it has written. A call takes
+  in up to 32 datagrams, so the server repeats it until none is left.
+  `SSL_read()`, `SSL_write()` and the other calls then only move data.
+* The listener has every client confirm its address with a Retry before the
+  handshake, as it does unless it is told not to.
+* The test has a nanosecond clock of its own, as many of the timed calls take
+  less than a microsecond.
+* An ECDSA certificate, an X25519 key exchange and AES-128-GCM keep the share
+  of the cryptography small, so that what the server does besides shows.
+
+The figures are there to be compared: the same mode with few connections and
+with many, with one revision of OpenSSL and the next.
+
+It is built only for an OpenSSL that has a QUIC server (3.5 and later).
+
+### Options
+
+```
+quic_server [-t] [-f field] [-V] [-m mode] [-c conns] [-e idle] [-s streams]
+            [-n count] [-w kib] [-C cpu] <certsdir>
+-t - produce terse output: the bare value of one field.
+-f - the field that -t prints, one of those the mode reports (see below).
+-V - print version information and exit.
+-m - what to measure: hs, est (default), streams or send.
+-c - connections: in flight at a time (hs), established (est, streams, send).
+-e - established connections that stay idle (hs).
+-s - streams open at a time on a connection (streams), up to 100.
+-n - handshakes in all (hs), records per connection (est), streams per
+     connection (streams), MiB per connection (send).
+-w - KiB the server writes to a stream at a time (send), up to 1024.
+-C - pin the test to a CPU. Linux only.
+certsdir - directory where the test can locate server-ecdsa-cert.pem and
+           server-ecdsa-key.pem (test/certs of OpenSSL).
+```
+
+A mode takes only the options that are listed for it below. A connection and
+its client take about 200 KB of memory together.
+
+### Modes
+
+Each mode answers one question.
+
+#### hs: connections that come and go
+
+*What does a connection cost the server, and does it cost more when the server
+has many connections already?*
+
+Options: `-c 16 -e 0 -n 1024`.
+
+`-e` clients connect first and stay, with nothing to do. Then `-n` clients do
+a complete handshake each, `-c` of them at a time: the Retry that confirms the
+address, then the handshake proper with the server's certificate. The clock
+runs in `SSL_handle_events()` of the listener, in `SSL_accept_connection()`
+and in `SSL_do_handshake()` of the connections it returns. When the handshakes
+of `-c` clients are complete the clients go away, and the server frees its
+connections to them.
+
+* `handshakes`: the handshakes that were done, `-n` rounded up to a multiple
+  of `-c`.
+* `server_us_per_hs`: the server's time for one handshake.
+* `hs_per_sec`: the same as a rate, the handshakes that one CPU of a server
+  could do in a second. It is not a rate over the time the test ran.
+* `free_us`: `SSL_free()` of a server connection, which takes the connection
+  and its connection IDs out of the listener.
+
+Run it with `-e 0` and with a large `-e`: the difference is what a new
+connection pays for the ones the server has already, although they have
+nothing to do.
+
+A connection that is idle for 30 seconds is closed. The test gives up when the
+connections of `-e` have been idle for 20 seconds and asks for a smaller `-e`
+or `-n`.
+
+#### est: datagrams to established connections
+
+*What does it cost the server to receive a datagram, when all its connections
+get theirs from one socket?*
+
+Options: `-c 32 -n 4000`.
+
+The test establishes `-c` connections with one stream each. Then, `-n` times,
+every client sends a record of 64 bytes, which is a datagram of its own, and
+the server handles events and reads the record from each of its streams with
+`SSL_read()`. The clock runs in both.
+
+* `records`: the records the server read.
+* `miss`: the records it did not get in four attempts. It ought to be 0; if
+  it is not, the attempts that failed are part of the next figure.
+* `server_us_per_record`: the server's time to receive one record.
+
+After every 32 datagrams it takes in, the server looks at every connection it
+has. With up to 32 connections that is once for a record of each; with more,
+a record also pays for the connections whose turn it is not. Run it with
+`-c 32` and with `-c 1024`: the first is what the datagram itself costs, the
+difference is what the number of connections adds to it.
+
+#### streams: requests on streams of their own
+
+*What does a stream cost the server, from the request that opens it to the
+response that ends it?*
+
+Options: `-c 1 -s 64 -n 100000`.
+
+This is what HTTP/3 does. On each of `-c` connections the client sends `-n`
+requests of 64 bytes, every request on a new stream that it ends with the
+request, `-s` of them open at a time. The server handles events, and for every
+request it accepts the stream (`SSL_accept_stream()`), reads the request,
+writes a response of 64 bytes, ends the stream (`SSL_stream_conclude()`) and
+frees it; then it handles events again, which sends the responses. The client
+reads a response, frees the stream and opens the next one.
+
+* `streams`: the requests the server answered.
+* `server_us_per_stream`: the server's time for one of them.
+* `streams_per_sec`: the same as a rate, for one CPU of a server.
+
+With `-s 64` the requests of a turn share a few datagrams, and so do the
+responses: the figure is what the stream itself costs. With `-s 1` every
+request and every response is a datagram of its own, and the figure is a
+stream and two datagrams. A peer may have 100 streams open at a time, which
+is the limit the library sets and the most that `-s` takes.
+
+#### send: data that the server sends
+
+*What does it cost the server to send a datagram of data, and does it depend
+on how much is on its way at a time?*
+
+Options: `-c 1 -n 256 -w 16`.
+
+Every client opens a stream, and the server sends `-n` MiB on each of them.
+In one turn it writes `-w` KiB to every stream with `SSL_write()`, or as much
+of it as the stream takes, and handles events: that sends what the congestion
+window allows and takes in the acknowledgements of what was sent before. The
+clients read the data and acknowledge it. The clock runs in the server's
+writes and in its event handling.
+
+* `mbytes`: the data the clients received, in MiB.
+* `dgrams`: the datagrams the server sent.
+* `server_us_per_dgram`: the server's time for one of them.
+* `mbytes_per_sec`: MiB per second of the server's time, what one CPU of a
+  server could send. It is not a rate over the time the test ran.
+
+The server keeps a record of every packet until it is acknowledged. With a
+small `-w` about a dozen packets are unacknowledged at a time, with `-w 512`
+a few hundred. Run it with both: the difference is what the packets on their
+way cost the ones that follow.
+
+### Output
+
+The output is one line: what was run, then `name=value` fields, for example
+
+```
+$ ./quic_server -m hs -e 1024 /path/to/openssl/test/certs
+hs C=16 E=1024 handshakes=1024 server_us_per_hs=384.5 hs_per_sec=2601 free_us=3.38
+$ ./quic_server -m streams /path/to/openssl/test/certs
+streams E=1 S=64 streams=100000 server_us_per_stream=0.620 streams_per_sec=1611799
+```
+
+With `-t` the output is one bare number, as with the other tools: it is what
+a script takes, and what the nightly performance runs store, one value per
+run. The number is the mode's main figure, unless `-f` names another of the
+mode's fields.
+
+| Mode | `-t` prints |
+|------|-------------|
+| `hs` | `server_us_per_hs` |
+| `est` | `server_us_per_record` |
+| `streams` | `server_us_per_stream` |
+| `send` | `server_us_per_dgram` |
+
+```
+$ ./quic_server -t -m hs /path/to/openssl/test/certs
+100.9
+$ ./quic_server -t -f hs_per_sec -m hs /path/to/openssl/test/certs
+10000
+```
+
+The differences that this test is for are often a few percent. Pin it to a
+CPU with `-C` where that is possible, run it several times and compare the
+best or the median of the runs.
+
+### Examples
+
+A figure tells most next to the one of a second run. In these, `$certs` is the
+`test/certs` directory of OpenSSL.
+
+```
+# What does a connection cost, and what does SSL_free() of it cost? Does a
+# new connection pay for 1024 that are there already? Compare
+# server_us_per_hs and free_us.
+./quic_server -m hs $certs
+./quic_server -m hs -e 1024 $certs
+
+# What does a datagram cost the server, and what does the number of
+# connections add? Compare server_us_per_record.
+./quic_server -m est -c 32 $certs
+./quic_server -m est -c 1024 -n 100 $certs
+
+# What does a stream cost, and what do the two datagrams add that a request
+# and its response take when they travel alone? Compare server_us_per_stream.
+./quic_server -m streams $certs
+./quic_server -m streams -s 1 $certs
+
+# What does a datagram of data cost, with a dozen packets on their way and
+# with hundreds? Compare server_us_per_dgram.
+./quic_server -m send -w 16 $certs
+./quic_server -m send -w 512 $certs
+
+# One number per run, for a script or the nightly runs: -t prints the main
+# figure of the mode, and with -f another of its fields. -C 2 pins the test
+# to CPU 2 on Linux.
+./quic_server -t -C 2 -m hs $certs         # server_us_per_hs
+./quic_server -t -C 2 -m est $certs        # server_us_per_record
+./quic_server -t -C 2 -m streams $certs    # server_us_per_stream
+./quic_server -t -C 2 -m send $certs       # server_us_per_dgram
+./quic_server -t -C 2 -f free_us -m hs $certs
+```
+
+The `run` target of the build runs every mode with its default options, with
+and without `-t`.
+
 ## evp_hash
 
 Tool that computes hashes using the specified algorithm.
